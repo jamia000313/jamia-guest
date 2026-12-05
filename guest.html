@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جامعہ لائیو اسٹوڈیو — مہمان شمولیت</title>
+<!--
+  Jamia Live Studio — browser guest join page.
+  The guest opens the WhatsApp invitation link in the phone browser,
+  checks mic/camera, gives broadcast consent, and waits for the host
+  to approve. No app installation needed.
+
+  HOSTING (one-time): fill SUPABASE_URL and SUPABASE_ANON_KEY below
+  with the same values as assets/config/supabase.json (the anon key
+  is the publishable key — safe in a public page), host this single
+  file anywhere static (GitHub Pages / Supabase Storage / any web
+  host), then paste its https URL into the app:
+  Settings → مہمان / نمائندہ → مہمان براؤزر صفحے کا لنک.
+
+  Signalling protocol (same as the app): Supabase Realtime
+  broadcast channel "live-<session>-signal", event "signal",
+  payload { data: { type, guestId, ... } }.
+  guest-hello → waiting room; host offer → guest answer with media;
+  ice both ways; mute; bye.
+-->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --navy:#06122B; --navy2:#12294F; --gold:#D4AF37; --gold2:#F2C94C; --muted:#8FA3C0; --red:#E53935; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background: linear-gradient(180deg,#0A1E3C,#06122B); color:#fff; min-height:100vh; }
+  .wrap { max-width:520px; margin:0 auto; padding:20px 16px 40px; }
+  .card { background:rgba(18,41,79,.85); border:2px solid var(--gold); border-radius:18px; padding:18px; margin-top:16px; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+  h1 { text-align:center; font-size:24px; margin:10px 0 4px; }
+  .sub { text-align:center; color:var(--muted); margin:0 0 8px; }
+  label { display:block; margin:12px 0 4px; color:var(--gold2); font-weight:bold; }
+  input[type=text] { width:100%; padding:12px; border-radius:12px; border:1px solid var(--gold); background:#0A1E3C; color:#fff; font-size:16px; }
+  .row { display:flex; align-items:center; gap:10px; margin-top:12px; }
+  .row input { width:22px; height:22px; accent-color:var(--gold); }
+  button { width:100%; padding:16px; margin-top:16px; border:none; border-radius:14px; font-size:18px; font-weight:bold; cursor:pointer;
+           background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#06122B; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.ghost { background:transparent; color:var(--gold2); border:2px solid var(--gold); }
+  video { width:100%; border-radius:14px; border:2px solid var(--gold); background:#000; margin-top:12px; }
+  .notice { border:1px solid var(--red); border-radius:12px; padding:12px; margin-top:14px; color:#ffd9d9; }
+  .status { text-align:center; font-size:18px; font-weight:bold; margin-top:14px; }
+  .muted { color:var(--muted); }
+  .live-dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:var(--red); margin-left:6px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>جامعہ لائیو اسٹوڈیو</h1>
+  <p class="sub">جامعہ ختم نبوت نارووال — مہمان شمولیت<br>ایپ انسٹال کرنے کی ضرورت نہیں</p>
+
+  <div class="card" id="joinCard">
+    <label for="name">آپ کا نام</label>
+    <input type="text" id="name" placeholder="مثال: محمد احمد">
+    <label for="role">عہدہ / تعارف</label>
+    <input type="text" id="role" placeholder="نمائندہ، عالم دین، رپورٹر…">
+    <div class="row">
+      <input type="checkbox" id="audioOnly">
+      <span>صرف آواز (فون کال کی طرح) — تصویر سکرین پر دکھے گی</span>
+    </div>
+    <video id="preview" autoplay playsinline muted class="hidden"></video>
+    <button id="testBtn" class="ghost" type="button">مائک / کیمرہ ٹیسٹ کریں</button>
+    <div class="notice">
+      <span class="live-dot"></span><b>لائیو اور ریکارڈنگ کی اطلاع</b><br>
+      آپ جامعہ ختم نبوت نارووال کے لائیو پروگرام میں شامل ہونے جا رہے ہیں۔
+      آپ کی آواز اور تصویر لائیو نشر ہوگی اور ریکارڈنگ میں محفوظ ہو سکتی ہے۔
+      شامل ہونے کا مطلب ہے کہ آپ اس کی اجازت دیتے ہیں۔
+      <div class="row">
+        <input type="checkbox" id="consent">
+        <span>میں اجازت دیتا ہوں</span>
+      </div>
+    </div>
+    <button id="joinBtn" type="button" disabled>ویٹنگ روم میں جائیں</button>
+    <p class="status muted" id="joinStatus"></p>
+  </div>
+
+  <div class="card hidden" id="waitCard">
+    <p class="status" id="waitStatus">میزبان کی اجازت کا انتظار…</p>
+    <p class="sub">آپ ویٹنگ روم میں ہیں۔ میزبان داخل کرے گا تو آپ لائیو میں شامل ہو جائیں گے۔ یہ صفحہ بند نہ کریں۔</p>
+    <video id="livePreview" autoplay playsinline muted class="hidden"></video>
+    <button id="leaveBtn" class="ghost" type="button">ویٹنگ روم چھوڑیں</button>
+  </div>
+</div>
+
+<script>
+  // === Fill these two values when hosting (see comment at top) ===
+  const SUPABASE_URL = "https://uszvpncnmjqzrftdmwyk.supabase.co";
+  const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVzenZwbmNubWpxenJmdGRtd3lrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2ODgzMTIsImV4cCI6MjExMTI2NDMxMn0.kt2D3mi5bQ1X8tDc3Z8OVOUFbopJHcYMLfjT33wr-M8";
+
+  const params = new URLSearchParams(location.search);
+  const sessionId = params.get("session") || "";
+  const code = params.get("code") || "";
+  document.getElementById("name").value = params.get("name") || "";
+  document.getElementById("role").value = params.get("role") || "";
+  document.getElementById("audioOnly").checked = params.get("audio") === "1";
+
+  const $ = (id) => document.getElementById(id);
+  let localStream = null;
+  let pc = null;
+  let channel = null;
+  let tested = false;
+
+  function refreshJoin() {
+    $("joinBtn").disabled = !(
+      $("name").value.trim() && tested && $("consent").checked &&
+      sessionId && code
+    );
+  }
+  ["name", "consent"].forEach((id) =>
+    $(id).addEventListener("input", refreshJoin));
+  $("consent").addEventListener("change", refreshJoin);
+  if (!sessionId || !code) {
+    $("joinStatus").textContent =
+      "یہ لنک مکمل نہیں — میزبان سے نیا دعوتی لنک مانگیں۔";
+  }
+
+  async function getMedia() {
+    const audioOnly = $("audioOnly").checked;
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: audioOnly ? false : { facingMode: "user" },
+    });
+  }
+
+  $("testBtn").addEventListener("click", async () => {
+    try {
+      if (localStream) localStream.getTracks().forEach((t) => t.stop());
+      localStream = await getMedia();
+      if (!$("audioOnly").checked) {
+        $("preview").srcObject = localStream;
+        $("preview").classList.remove("hidden");
+      }
+      tested = true;
+      $("joinStatus").textContent = "مائک / کیمرہ ٹھیک ہے ✓";
+    } catch (e) {
+      tested = false;
+      $("joinStatus").textContent =
+        "مائک/کیمرے کی اجازت نہیں ملی — براؤزر میں اجازت دیں اور دوبارہ ٹیسٹ کریں۔";
+    }
+    refreshJoin();
+  });
+
+  function send(data) {
+    if (channel) {
+      channel.send({ type: "broadcast", event: "signal", payload: { data } });
+    }
+  }
+
+  async function handleSignal(msg) {
+    if (!msg || msg.guestId !== code) return;
+    if (msg.type === "offer") {
+      // Host approved and sent an offer: answer with our media.
+      $("waitStatus").innerHTML = '<span class="live-dot"></span>آپ لائیو میں شامل ہیں';
+      if (!localStream) localStream = await getMedia();
+      pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+          // Free public TURN relay (OpenRelay demo) so guests on
+          // strict NAT / mobile networks can still connect.
+          // Production should use the studio's own TURN server —
+          // see the infrastructure report.
+          {
+            urls: [
+              "turn:openrelay.metered.ca:80",
+              "turn:openrelay.metered.ca:443",
+              "turns:openrelay.metered.ca:443?transport=tcp",
+            ],
+            username: "openrelayproject",
+            credential: "openrelayproject",
+          },
+        ],
+      });
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          send({ type: "ice", guestId: code, candidate: e.candidate.toJSON() });
+        }
+      };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+          $("waitStatus").innerHTML =
+            '<span class="live-dot"></span>آپ لائیو میں شامل ہیں';
+          startQualityMonitor();
+        } else if (pc.connectionState === "disconnected" ||
+            pc.connectionState === "failed") {
+          // Automatic reconnection: re-announce to the host waiting
+          // room; the host re-offers and the call resumes without
+          // ending the broadcast.
+          $("waitStatus").textContent =
+            "رابطہ ٹوٹ گیا — خودکار دوبارہ رابطہ ہو رہا ہے…";
+          setTimeout(announce, 2000);
+        }
+      };
+      await pc.setRemoteDescription({ type: "offer", sdp: msg.sdp });
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      send({ type: "answer", guestId: code, sdp: answer.sdp });
+      if (!$("audioOnly").checked) {
+        $("livePreview").srcObject = localStream;
+        $("livePreview").classList.remove("hidden");
+      }
+    } else if (msg.type === "ice" && pc && msg.candidate) {
+      try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
+    } else if (msg.type === "mute") {
+      if (localStream) {
+        localStream.getAudioTracks().forEach((t) => { t.enabled = !msg.muted; });
+      }
+      $("waitStatus").textContent = msg.muted
+        ? "میزبان نے آپ کی آواز بند کی ہے"
+        : "آپ لائیو میں شامل ہیں";
+    } else if (msg.type === "bye") {
+      endSession("میزبان نے آپ کی شمولیت ختم کر دی۔ جزاک اللہ خیرا");
+    }
+  }
+
+  function endSession(text) {
+    if (pc) { pc.close(); pc = null; }
+    if (localStream) {
+      localStream.getTracks().forEach((t) => t.stop());
+      localStream = null;
+    }
+    $("waitStatus").textContent = text;
+  }
+
+  function announce() {
+    send({
+      type: "guest-hello",
+      guestId: code,
+      name: $("name").value.trim(),
+      designation: $("role").value.trim(),
+      audioOnly: $("audioOnly").checked,
+      consent: true,
+    });
+  }
+
+  // Real connection quality from WebRTC stats (round-trip time).
+  let qualityTimer = null;
+  function startQualityMonitor() {
+    if (qualityTimer) clearInterval(qualityTimer);
+    qualityTimer = setInterval(async () => {
+      if (!pc) return;
+      try {
+        const stats = await pc.getStats();
+        let rtt = null;
+        stats.forEach((s) => {
+          if (s.type === "candidate-pair" && s.state === "succeeded" &&
+              typeof s.currentRoundTripTime === "number") {
+            rtt = Math.round(s.currentRoundTripTime * 1000);
+          }
+        });
+        if (rtt !== null) {
+          const label = rtt < 150 ? "مضبوط" : (rtt < 400 ? "درمیانہ" : "کمزور");
+          $("waitStatus").innerHTML =
+            '<span class="live-dot"></span>آپ لائیو میں شامل ہیں — رابطہ ' +
+            label + " (" + rtt + "ms)";
+        }
+      } catch (e) {}
+    }, 3000);
+  }
+
+  $("joinBtn").addEventListener("click", async () => {
+    if (SUPABASE_URL.startsWith("REPLACE")) {
+      $("joinStatus").textContent =
+        "مہمان صفحہ ابھی ترتیب نہیں دیا گیا — میزبان سے رابطہ کریں۔";
+      return;
+    }
+    $("joinBtn").disabled = true;
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    channel = client.channel("live-" + sessionId + "-signal");
+    channel.on("broadcast", { event: "signal" }, (payload) => {
+      handleSignal(payload.payload && payload.payload.data);
+    });
+    await channel.subscribe();
+    // Announce to the host waiting room (host must still approve).
+    announce();
+    $("joinCard").classList.add("hidden");
+    $("waitCard").classList.remove("hidden");
+  });
+
+  $("leaveBtn").addEventListener("click", () => {
+    send({ type: "bye", guestId: code });
+    endSession("آپ نے ویٹنگ روم چھوڑ دیا۔");
+  });
+</script>
+</body>
+</html>
