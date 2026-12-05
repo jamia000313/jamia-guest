@@ -40,7 +40,7 @@
            background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#06122B; }
   button:disabled { opacity:.45; cursor:not-allowed; }
   button.ghost { background:transparent; color:var(--gold2); border:2px solid var(--gold); }
-  video { width:100%; border-radius:14px; border:2px solid var(--gold); background:#000; margin-top:12px; }
+  video { filter: brightness(1.06) contrast(1.05) saturate(1.08); width:100%; border-radius:14px; border:2px solid var(--gold); background:#000; margin-top:12px; }
   .notice { border:1px solid var(--red); border-radius:12px; padding:12px; margin-top:14px; color:#ffd9d9; }
   .status { text-align:center; font-size:18px; font-weight:bold; margin-top:14px; }
   .muted { color:var(--muted); }
@@ -82,6 +82,9 @@
     <p class="status" id="waitStatus">میزبان کی اجازت کا انتظار…</p>
     <p class="sub">آپ ویٹنگ روم میں ہیں۔ میزبان داخل کرے گا تو آپ لائیو میں شامل ہو جائیں گے۔ یہ صفحہ بند نہ کریں۔</p>
     <video id="livePreview" autoplay playsinline muted class="hidden"></video>
+    <button id="flipBtn" class="ghost" type="button">کیمرہ بدلیں (آگے/پیچھے)</button>
+    <button id="micBtn" class="ghost" type="button">مائک بند کریں</button>
+    <button id="camBtn" class="ghost" type="button">کیمرہ بند کریں</button>
     <button id="leaveBtn" class="ghost" type="button">ویٹنگ روم چھوڑیں</button>
   </div>
 </div>
@@ -113,9 +116,14 @@
   ["name", "consent"].forEach((id) =>
     $(id).addEventListener("input", refreshJoin));
   $("consent").addEventListener("change", refreshJoin);
+  const exp = parseInt(params.get("exp") || "0", 10);
   if (!sessionId || !code) {
     $("joinStatus").textContent =
       "یہ لنک مکمل نہیں — میزبان سے نیا دعوتی لنک مانگیں۔";
+  } else if (exp && Date.now() > exp) {
+    $("joinStatus").textContent =
+      "یہ دعوتی لنک ختم ہو چکا ہے — میزبان سے نیا لنک مانگیں۔";
+    $("testBtn").disabled = true;
   }
 
   async function getMedia() {
@@ -280,6 +288,45 @@
     announce();
     $("joinCard").classList.add("hidden");
     $("waitCard").classList.remove("hidden");
+  });
+
+  let facing = "user";
+  $("flipBtn").addEventListener("click", async () => {
+    facing = facing === "user" ? "environment" : "user";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: facing },
+      });
+      const track = stream.getVideoTracks()[0];
+      if (localStream) {
+        const old = localStream.getVideoTracks()[0];
+        if (old) { localStream.removeTrack(old); old.stop(); }
+        localStream.addTrack(track);
+        $("livePreview").srcObject = localStream;
+        $("preview").srcObject = localStream;
+      }
+      if (pc) {
+        const sender = pc.getSenders().find(
+          (s) => s.track && s.track.kind === "video");
+        if (sender) await sender.replaceTrack(track);
+      }
+    } catch (e) {}
+  });
+  $("micBtn").addEventListener("click", () => {
+    if (!localStream) return;
+    const t = localStream.getAudioTracks()[0];
+    if (t) {
+      t.enabled = !t.enabled;
+      $("micBtn").textContent = t.enabled ? "مائک بند کریں" : "مائک کھولیں";
+    }
+  });
+  $("camBtn").addEventListener("click", () => {
+    if (!localStream) return;
+    const t = localStream.getVideoTracks()[0];
+    if (t) {
+      t.enabled = !t.enabled;
+      $("camBtn").textContent = t.enabled ? "کیمرہ بند کریں" : "کیمرہ کھولیں";
+    }
   });
 
   $("leaveBtn").addEventListener("click", () => {
